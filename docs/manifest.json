@@ -1,5 +1,5 @@
 {
-    "model_type": "detection",
+    "model_type": "extraction",
     "classes" : [],
     "operations_per_inference": null,
     "instance_count_per_frame": null,

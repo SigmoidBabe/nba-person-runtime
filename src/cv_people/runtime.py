@@ -63,6 +63,8 @@ class PeopleRuntime:
         if type(interval) not in (int, float) or not math.isfinite(interval) or interval < 0:
             raise ValueError("output.interval must be finite and nonnegative")
         output.setdefault("mode", "periodic")
+        if type(output.setdefault("nonevent_metadata", False)) is not bool:
+            raise ValueError("output.nonevent_metadata must be a boolean")
         analytics_type = TrackingAnalytics if spec["capability"] == "person.tracking" else DetectionAnalytics
         analytics = analytics_type(spec)
         backend = self._backend()
@@ -120,11 +122,13 @@ class PeopleRuntime:
         for state in states:
             spec, analytics = state["spec"], state["analytics"]
             sid = spec["session_id"]
+            include_metadata = spec["output"]["nonevent_metadata"]
             analytics.ensure_zone_polygons(image)
             event_data = []
             if spec["capability"] == "person.detection":
                 filtered = analytics.filter_people_by_confidence(people)
                 counts, filtered = analytics.count_people_in_zones(filtered)
+                frame_boxes = [{"box": person["box"], "label": "person"} for person in filtered]
                 snapshot = {"people_count": len(filtered), "people": filtered, "zone_counts": counts,
                             "zones": [{"zone_id": analytics.zone_meta[name].get("camera_zone_id",
                                        analytics.zone_meta[name].get("zone_id")), "people_count": count}
@@ -147,8 +151,11 @@ class PeopleRuntime:
                 _, tracked_people, counts, zones, crossings = analytics.analyze_trackers(
                     tracks, frame["timestamp_ns"] / 1_000_000_000
                 )
-                snapshot = {"people_count": len(tracked_people), "people": tracked_people,
-                            "zone_counts": counts, "zones": zones}
+                frame_boxes = [self._tracking_box(person) for person in tracked_people]
+                snapshot = None
+                if include_metadata or spec["output"]["mode"] == "periodic":
+                    snapshot = {"people_count": len(tracked_people), "people": tracked_people,
+                                "zone_counts": counts, "zones": zones}
                 if spec["output"]["mode"] == "event":
                     event_data.extend(crossings)
             if spec["capability"] == "person.tracking" and spec["output"]["mode"] == "periodic" and (
@@ -156,9 +163,21 @@ class PeopleRuntime:
             ):
                 event_data.append(snapshot)
                 state["last_output"] = now
-            events = [{"data": data} for data in event_data]
-            results[sid] = {"snapshot": snapshot, "events": events}
+            if spec["capability"] == "person.detection":
+                events = [{"data": data, "boxes": frame_boxes} for data in event_data]
+            elif spec["output"]["mode"] == "event":
+                events = [{"data": data, "boxes": [self._tracking_box(data)]} for data in event_data]
+            else:
+                events = [{"data": data, "boxes": frame_boxes} for data in event_data]
+            results[sid] = {"events": events, "frame_boxes": frame_boxes}
+            if include_metadata:
+                results[sid]["snapshot"] = snapshot
         return results
+
+    @staticmethod
+    def _tracking_box(person):
+        x, y, width, height = person["bbox"]
+        return {"box": [x, y, x + width, y + height], "label": str(person["person_id"])}
 
     def close_session(self, session_id):
         state = self.sessions.pop(session_id, None)
