@@ -173,7 +173,9 @@ class ZoneAnalytics:
 
         zone_names = []
         for zone_name, zone_polygon in self.zone_polygons.items():
-            overlap = bbox_polygon.intersection(zone_polygon).area / bbox_polygon.area
+            overlap = bbox_polygon.intersection(zone_polygon).area / min(
+                bbox_polygon.area, zone_polygon.area
+            )
             if overlap >= min_overlap and bbox_polygon.intersects(zone_polygon):
                 zone_names.append(zone_name)
 

@@ -183,14 +183,16 @@ The host supplies ingestion frames and schedules eligible session IDs. One
 CUDA detector pass serves all sessions on the frame, with shared ReID features
 for tracking sessions. Each session owns independent tracker and analytics state.
 
-Each frame returns `{session_id: {"snapshot": ..., "events": [{"data": ...}]}}`.
-The host sends snapshots to the separate metadata subscription and wraps each
+Each frame returns `{session_id: {"events": [{"data": ...}]}}`. Set the session
+request's `output.nonevent_metadata` to `true` to also return a continuous
+`snapshot` for each processed frame. The flag defaults to `false`; when disabled,
+the result omits `snapshot`. The host sends snapshots to the separate metadata subscription and wraps each
 event as `type: "inference_event"`, adding session/camera IDs and frame timestamps.
 Events arrive on that session's open `StartRuntime` gRPC stream as
 `event_payload`, after any core image saving and enabled recording finish.
-Metadata snapshots are published immediately through `MetadataService.Subscribe`.
+When enabled, metadata snapshots are published immediately through `MetadataService.Subscribe`.
 The package performs no backend POST, S3 upload, JPEG encoding,
-or CPU image annotation. Events contain data only, with no image attachment.
+or CPU image annotation. Events include box instructions for the host, but no image attachment.
 The legacy HTTP upload API is no longer exported; starting a gRPC session does
 not require a `person.detection` package API entry point or `api: true` flag.
 
@@ -219,9 +221,12 @@ Sessions and package results cannot override them. Media does not require an
 Each emitted event, including periodic tracking events, triggers enabled media.
 Detection triggers on the frame confirming a count change; tracking triggers on
 the transition or scheduled periodic frame. The package returns on that frame
-without waiting for future frames. Continuous metadata belongs in `snapshot`.
-Because this runtime supplies no event image, the core saves the original trigger
-frame as a JPEG and records original camera frames without annotation.
+without waiting for future frames. When enabled, continuous metadata belongs in `snapshot`.
+The core draws the supplied boxes and configured zones on saved images and video.
+Detection boxes are labeled `person`; tracking boxes use the `person_id`.
+Tracking transition event images include only the person involved in the event;
+periodic tracking events include all people in the snapshot. Per-frame video
+instructions include all currently detected or tracked people.
 
 The core adds media fields to the outer gRPC envelope, outside `event_payload`.
 `image_path` and `video_path` are absolute server paths to completed files; disabled
@@ -268,7 +273,7 @@ Session options go directly under `inference.config`:
 | --- | --- | --- |
 | `fps` | 5 | Host frame scheduling and tracker timing |
 | `confidence_threshold` | 0.4 | Detection session confidence filter |
-| `zone_min_overlap` | 0.3 | Fraction of a box inside a polygon |
+| `zone_min_overlap` | 0.3 | Intersection area divided by the smaller of the box and polygon areas |
 | `tracking_config` | unset | Session override for tracker YAML |
 | `missing_track_ttl_seconds` | 10 | Retention for missing tracks |
 | `direction_threshold_pixels` | 3 | Direction classification threshold |
